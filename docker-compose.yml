@@ -1,0 +1,94 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# DOCKER COMPOSE FUNDAMENTALS
+#
+# Compose lets you define and run multi-container applications in one file.
+# Run everything:  docker compose up --build
+# Tear down:       docker compose down
+# Tear down + wipe volumes: docker compose down -v
+# ─────────────────────────────────────────────────────────────────────────────
+
+# ── FUNDAMENTAL: services ────────────────────────────────────────────────────
+# Each entry under `services` becomes one container.
+services:
+
+  # ── web service ─────────────────────────────────────────────────────────────
+  web:
+    # Build from the Dockerfile in the current directory.
+    # Use `image: nginx:latest` instead to pull a pre-built image.
+    build: .
+
+    # FUNDAMENTAL: port mapping — HOST:CONTAINER
+    # Exposes container port 5000 as host port 8080.
+    # Visit http://localhost:8080 in your browser.
+    ports:
+      - "8080:5000"
+
+    # FUNDAMENTAL: environment variables at runtime.
+    # These override ENV values baked into the Dockerfile.
+    # Values can also come from a .env file (see .env.example).
+    environment:
+      - REDIS_HOST=redis        # "redis" resolves to the redis container (see networks)
+      - REDIS_PORT=6379
+      - APP_TITLE=${APP_TITLE:-Docker Fundamentals}
+
+    # FUNDAMENTAL: depends_on controls startup ORDER.
+    # The web container waits until redis is "healthy" (not just started).
+    depends_on:
+      redis:
+        condition: service_healthy
+
+    # FUNDAMENTAL: volumes — two bind mounts on the web service.
+    volumes:
+      # Bind mount 1 — live code reload: host file → container file.
+      # Edit app.py on the host; the container sees the change instantly.
+      - ./app.py:/app/app.py
+
+      # Bind mount 2 — shared data: container writes → host reads.
+      # The app writes /app/logs/visits.log inside the container.
+      # Because ./logs on the host is mounted there, the file appears
+      # in your project directory — no `docker exec` needed to read it.
+      - ./logs:/app/logs
+
+    # Restart policy: restart unless you explicitly stop it.
+    restart: unless-stopped
+
+    # FUNDAMENTAL: networks — explicitly attach to our custom network.
+    networks:
+      - app-network
+
+  # ── redis service ────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine      # pull official Redis image; alpine = tiny footprint
+
+    # FUNDAMENTAL: named volumes — data persists across `docker compose down`.
+    # Without this, Redis loses all data when the container stops.
+    volumes:
+      - redis-data:/data        # redis-data is declared under the top-level `volumes` key
+
+    # FUNDAMENTAL: HEALTHCHECK in Compose.
+    # `redis-cli ping` returns PONG when Redis is ready.
+    # The web service waits for this before starting (see depends_on above).
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+    networks:
+      - app-network
+
+# ── FUNDAMENTAL: named volumes ───────────────────────────────────────────────
+# Volumes declared here are managed by Docker (not tied to a host path).
+# They persist after containers stop and are shared between containers.
+# Inspect: docker volume ls
+# Wipe:    docker compose down -v
+volumes:
+  redis-data:
+
+# ── FUNDAMENTAL: custom networks ─────────────────────────────────────────────
+# Containers on the same network can reach each other by SERVICE NAME.
+# "web" pings "redis" by hostname "redis" — no IPs needed.
+# Containers on different networks are isolated from each other.
+networks:
+  app-network:
+    driver: bridge   # bridge = default, isolated virtual network on the host

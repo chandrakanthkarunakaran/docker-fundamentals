@@ -1,0 +1,55 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# MULTI-STAGE BUILD — same app as Dockerfile, dramatically smaller final image.
+#
+# The key insight: a builder stage needs compilers and headers; the runtime
+# stage needs only the compiled output.  Docker discards every stage except
+# the last one (or the one you target with --target).
+# ─────────────────────────────────────────────────────────────────────────────
+
+# ── Stage 1: builder ─────────────────────────────────────────────────────────
+# python:3.13 (full Debian image) already ships with gcc, libjpeg-dev,
+# zlib1g-dev, and most build tools via buildpack-deps — no apt-get needed.
+FROM python:3.13 AS builder
+
+WORKDIR /build
+
+COPY requirements.txt .
+
+# Install packages into an isolated prefix so the runtime stage can copy
+# only the packages — not the compiler, not the headers, not the cache.
+# --no-binary Pillow forces source compilation, so gcc/libjpeg-dev are
+# actually exercised (same as the single-stage Dockerfile).
+RUN pip install --no-cache-dir --no-binary Pillow --prefix=/install -r requirements.txt
+
+# ── Stage 2: runtime ─────────────────────────────────────────────────────────
+# python:3.13-slim — minimal Debian base, no compiler, no dev headers.
+FROM python:3.13-slim AS runtime
+
+# Pillow compiled from source links against libjpeg at runtime.
+# We need the shared library (libjpeg62-turbo) but NOT the dev headers
+# (libjpeg-dev) — those were only required during compilation in the builder.
+# This one package is ~200 KB; gcc + libjpeg-dev in the single-stage is ~120 MB.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libjpeg62-turbo \
+ && rm -rf /var/lib/apt/lists/*
+
+# Copy only the installed Python packages from the builder.
+# Everything else (gcc, headers, pip cache, source files) stays in the builder
+# and is DISCARDED — it never appears in this image.
+COPY --from=builder /install /usr/local
+
+WORKDIR /app
+COPY app.py .
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    APP_TITLE="Docker Fundamentals"
+
+EXPOSE 5000
+
+CMD ["python", "app.py"]
+
+# ── Compare sizes after building both ────────────────────────────────────────
+#   docker build -f Dockerfile -t demo:single .
+#   docker build -f Dockerfile.multistage -t demo:multistage .
+#   docker images demo

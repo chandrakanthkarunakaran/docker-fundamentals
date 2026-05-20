@@ -1,0 +1,14 @@
+# .dockerignore — like .gitignore but for Docker build context.
+# Files listed here are NOT sent to the Docker daemon during `docker build`.
+# Keeps the build context small and prevents leaking secrets.
+
+.env
+.git
+logs/
+.gitignore
+__pycache__
+*.pyc
+*.egg-info
+.venv
+node_modules
+simple/
